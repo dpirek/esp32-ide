@@ -29,8 +29,23 @@ constexpr speed_t baud_speeds[] = {B9600, B57600, B115200, B230400, B460800, B92
 
 constexpr const char* css = R"CSS(
 window { background: #171b20; color: #e0e7ef; }
+window.ide-window, window.ide-window > decoration, window.ide-window > contents,
+window.ide-window headerbar { border-radius: 0; }
 headerbar, .toolbar { background: #222830; color: #e0e7ef; }
-.toolbar { padding: 8px 12px; border-bottom: 1px solid #39434e; }
+headerbar { border-bottom: 1px solid #39434e; box-shadow: none; }
+.toolbar { min-height: 30px; padding: 4px 10px; border-bottom: 1px solid #39434e; }
+.rail { background: #1c2229; padding: 7px; border-right: 1px solid #39434e; }
+button.icon-action {
+    min-width: 28px; min-height: 28px; padding: 0;
+    border: 1px solid transparent; border-radius: 0; box-shadow: none;
+    background: transparent; color: #dbe4ed;
+}
+.rail button.icon-action { min-width: 34px; min-height: 34px; }
+button.icon-action:hover { background: #2b353f; border-color: #465665; }
+button.icon-action:checked { background: #2b4052; border-color: #55748d; color: #a9d7ff; }
+button.icon-action:active { background: #34516a; }
+button.icon-action:disabled { color: #758392; }
+button.icon-action:focus-visible { outline: 1px solid #93c7ff; outline-offset: -2px; }
 .sidebar, .sidebar listview { background: #20262d; color: #e0e7ef; }
 .sidebar row { padding: 4px 7px; }
 .sidebar row:selected, textview text selection { background: #34516a; color: white; }
@@ -38,8 +53,15 @@ headerbar, .toolbar { background: #222830; color: #e0e7ef; }
 .muted { color: #aab8c8; }
 textview, textview text { background: #171b20; color: #e0e7ef; }
 .log, .log text { background: #13171b; color: #b9d9c7; }
-.status { padding: 5px 12px; background: #222830; }
-paned > separator { background: #39434e; }
+.footer { padding: 5px 10px; background: #222830; border-top: 1px solid #39434e; }
+.footer dropdown > button { border-radius: 0; }
+paned > separator {
+    margin: 0; padding: 0; border: 0; box-shadow: none;
+    background: transparent linear-gradient(#39434e, #39434e) center no-repeat;
+}
+paned.horizontal > separator { min-width: 5px; background-size: 1px 100%; }
+paned.vertical > separator { min-height: 5px; background-size: 100% 1px; }
+paned > separator:hover { background-image: linear-gradient(#7398b5, #7398b5); }
 )CSS";
 
 GtkWidget* label(const char* text, const char* style = nullptr) {
@@ -175,7 +197,8 @@ struct Editor {
     GtkWidget* usb_status;
     GtkWidget* save_button;
     GtkWidget* refresh_button;
-    GtkWidget* connect_button;
+    GtkWidget* run_button;
+    GtkWidget* stop_button;
     GtkWidget* editor;
     GtkWidget* log_view;
     GtkWidget* follow;
@@ -201,6 +224,7 @@ struct Editor {
 
     explicit Editor(GtkApplication* app) {
         window = gtk_application_window_new(app);
+        gtk_widget_add_css_class(window, "ide-window");
         gtk_window_set_title(GTK_WINDOW(window), "ESP32 IDE");
         gtk_window_set_default_size(GTK_WINDOW(window), 1130, 780);
         g_signal_connect(window, "close-request", G_CALLBACK(+[](GtkWindow*, Editor* self) -> gboolean {
@@ -216,30 +240,35 @@ struct Editor {
 
         auto* header = gtk_header_bar_new();
         gtk_window_set_titlebar(GTK_WINDOW(window), header);
-        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), button("Open Project…", &Editor::choose_project));
-        save_button = button("Save", &Editor::save_action);
-        gtk_widget_set_sensitive(save_button, false);
-        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), save_button);
+        run_button = icon_button("media-playback-start-symbolic", "Run serial monitor", &Editor::start_serial);
+        stop_button = icon_button("media-playback-stop-symbolic", "Stop serial monitor", &Editor::stop_serial);
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), run_button);
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(header), stop_button);
         add_action("open-project", "<Primary>o", &Editor::choose_project, app);
         add_action("save", "<Primary>s", &Editor::save_action, app);
 
-        auto* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_window_set_child(GTK_WINDOW(window), root);
-        auto* toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_widget_add_css_class(toolbar, "toolbar");
-        gtk_box_append(GTK_BOX(root), toolbar);
-        gtk_box_append(GTK_BOX(toolbar), label("USB SERIAL", "section"));
-        port_picker = GTK_DROP_DOWN(gtk_drop_down_new(nullptr, nullptr));
-        gtk_widget_set_size_request(GTK_WIDGET(port_picker), 230, -1);
-        gtk_box_append(GTK_BOX(toolbar), GTK_WIDGET(port_picker));
-        baud_picker = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(baud_labels));
-        gtk_drop_down_set_selected(baud_picker, 2);
-        gtk_box_append(GTK_BOX(toolbar), GTK_WIDGET(baud_picker));
-        connect_button = button("Connect", &Editor::toggle_serial);
-        gtk_box_append(GTK_BOX(toolbar), connect_button);
-        usb_status = label("", "muted");
-        gtk_box_append(GTK_BOX(toolbar), usb_status);
+        auto* frame = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_window_set_child(GTK_WINDOW(window), frame);
+        auto* layout = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_vexpand(layout, true);
+        gtk_box_append(GTK_BOX(frame), layout);
+        auto* rail = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
+        gtk_widget_add_css_class(rail, "rail");
+        gtk_accessible_update_property(GTK_ACCESSIBLE(rail), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            "Project actions", -1);
+        gtk_box_append(GTK_BOX(layout), rail);
+        gtk_box_append(GTK_BOX(rail), icon_button("folder-open-symbolic",
+            "Open project (Ctrl+O)", &Editor::choose_project));
+        save_button = icon_button("document-save-symbolic", "Save file (Ctrl+S)", &Editor::save_action);
+        gtk_widget_set_sensitive(save_button, false);
+        gtk_box_append(GTK_BOX(rail), save_button);
+        refresh_button = icon_button("view-refresh-symbolic", "Refresh project files", &Editor::refresh_tree);
+        gtk_widget_set_sensitive(refresh_button, false);
+        gtk_box_append(GTK_BOX(rail), refresh_button);
 
+        auto* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_hexpand(root, true);
+        gtk_box_append(GTK_BOX(layout), root);
         auto* horizontal = GTK_PANED(gtk_paned_new(GTK_ORIENTATION_HORIZONTAL));
         gtk_widget_set_vexpand(GTK_WIDGET(horizontal), true);
         gtk_box_append(GTK_BOX(root), GTK_WIDGET(horizontal));
@@ -257,9 +286,6 @@ struct Editor {
         gtk_label_set_ellipsize(GTK_LABEL(project_title), PANGO_ELLIPSIZE_END);
         gtk_widget_set_hexpand(project_title, true);
         gtk_box_append(GTK_BOX(project_header), project_title);
-        refresh_button = button("Refresh", &Editor::refresh_tree);
-        gtk_widget_set_sensitive(refresh_button, false);
-        gtk_box_append(GTK_BOX(project_header), refresh_button);
         auto* factory = gtk_signal_list_item_factory_new();
         g_signal_connect(factory, "setup", G_CALLBACK(setup_row), nullptr);
         g_signal_connect(factory, "bind", G_CALLBACK(bind_row), nullptr);
@@ -305,10 +331,18 @@ struct Editor {
         auto* log_title = label("DEVICE LOG", "section");
         gtk_widget_set_hexpand(log_title, true);
         gtk_box_append(GTK_BOX(log_header), log_title);
-        follow = gtk_check_button_new_with_label("Auto-scroll");
-        gtk_check_button_set_active(GTK_CHECK_BUTTON(follow), true);
+        follow = gtk_toggle_button_new();
+        gtk_button_set_icon_name(GTK_BUTTON(follow), "go-bottom-symbolic");
+        gtk_widget_add_css_class(follow, "icon-action");
+        describe_button(follow, "Auto-scroll");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(follow), true);
+        g_signal_connect(follow, "toggled", G_CALLBACK(+[](GtkToggleButton* button, Editor* self) {
+            if (gtk_toggle_button_get_active(button))
+                gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(self->log_view), self->log_end);
+        }), this);
         gtk_box_append(GTK_BOX(log_header), follow);
-        gtk_box_append(GTK_BOX(log_header), button("Clear", &Editor::clear_log));
+        gtk_box_append(GTK_BOX(log_header), icon_button("edit-clear-all-symbolic",
+            "Clear device log", &Editor::clear_log));
         log_view = text_view(false);
         gtk_widget_add_css_class(log_view, "log");
         gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(log_view), false);
@@ -319,9 +353,26 @@ struct Editor {
         log_end = gtk_text_buffer_create_mark(log, nullptr, &end, false);
         gtk_box_append(GTK_BOX(log_pane), scrolled(log_view));
 
-        status = label("Ready", "status");
-        gtk_widget_add_css_class(status, "muted");
-        gtk_box_append(GTK_BOX(root), status);
+        auto* footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_widget_add_css_class(footer, "footer");
+        gtk_box_append(GTK_BOX(frame), footer);
+        gtk_box_append(GTK_BOX(footer), label("USB SERIAL", "section"));
+        port_picker = GTK_DROP_DOWN(gtk_drop_down_new(nullptr, nullptr));
+        gtk_accessible_update_property(GTK_ACCESSIBLE(port_picker), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            "USB serial port", -1);
+        gtk_box_append(GTK_BOX(footer), GTK_WIDGET(port_picker));
+        baud_picker = GTK_DROP_DOWN(gtk_drop_down_new_from_strings(baud_labels));
+        gtk_drop_down_set_selected(baud_picker, 2);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(baud_picker), GTK_ACCESSIBLE_PROPERTY_LABEL,
+            "Serial baud rate", -1);
+        gtk_box_append(GTK_BOX(footer), GTK_WIDGET(baud_picker));
+        usb_status = label("", "muted");
+        gtk_box_append(GTK_BOX(footer), usb_status);
+        status = label("Ready", "muted");
+        gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_END);
+        gtk_label_set_xalign(GTK_LABEL(status), 1);
+        gtk_widget_set_hexpand(status, true);
+        gtk_box_append(GTK_BOX(footer), status);
         refresh_ports();
         port_timer = g_timeout_add_seconds(1, +[](gpointer data) -> gboolean {
             static_cast<Editor*>(data)->refresh_ports();
@@ -352,8 +403,15 @@ struct Editor {
         delete static_cast<Command*>(data);
     }
 
-    GtkWidget* button(const char* name, void (Editor::*method)()) {
-        auto* widget = gtk_button_new_with_label(name);
+    static void describe_button(GtkWidget* button, const char* title) {
+        gtk_widget_set_tooltip_text(button, title);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
+    }
+
+    GtkWidget* icon_button(const char* icon, const char* title, void (Editor::*method)()) {
+        auto* widget = gtk_button_new_from_icon_name(icon);
+        gtk_widget_add_css_class(widget, "icon-action");
+        describe_button(widget, title);
         g_signal_connect_data(widget, "clicked", G_CALLBACK(+[](GtkButton*, Command* command) {
             command->run();
         }), new Command{this, method}, free_command, G_CONNECT_DEFAULT);
@@ -744,8 +802,8 @@ struct Editor {
         bool connected = serial_fd >= 0;
         gtk_widget_set_sensitive(GTK_WIDGET(port_picker), !ports.empty() && !connected);
         gtk_widget_set_sensitive(GTK_WIDGET(baud_picker), !connected);
-        gtk_widget_set_sensitive(connect_button, connected || !ports.empty());
-        gtk_button_set_label(GTK_BUTTON(connect_button), connected ? "Disconnect" : "Connect");
+        gtk_widget_set_sensitive(run_button, !connected && !ports.empty());
+        gtk_widget_set_sensitive(stop_button, connected);
         if (connected)
             set_label(usb_status, "Monitoring " + active_port.string());
         else if (ports.empty())
@@ -754,11 +812,9 @@ struct Editor {
             set_label(usb_status, std::to_string(ports.size()) + " USB serial device" + (ports.size() == 1 ? "" : "s"));
     }
 
-    void toggle_serial() {
-        if (serial_fd >= 0) {
-            disconnect_serial("Monitor disconnected");
+    void start_serial() {
+        if (serial_fd >= 0)
             return;
-        }
         auto index = gtk_drop_down_get_selected(port_picker);
         auto baud = gtk_drop_down_get_selected(baud_picker);
         if (index >= ports.size() || baud >= std::size(baud_speeds))
@@ -775,6 +831,11 @@ struct Editor {
             set_label(status, message);
         }
         update_serial_controls();
+    }
+
+    void stop_serial() {
+        if (serial_fd >= 0)
+            disconnect_serial("Monitor stopped");
     }
 
     void disconnect_serial(const std::string& reason) {
@@ -843,7 +904,7 @@ struct Editor {
             gtk_text_buffer_get_iter_at_offset(log, &end, excess);
             gtk_text_buffer_delete(log, &start, &end);
         }
-        if (gtk_check_button_get_active(GTK_CHECK_BUTTON(follow)))
+        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(follow)))
             gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(log_view), log_end);
     }
 

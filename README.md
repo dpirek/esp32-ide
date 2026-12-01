@@ -19,6 +19,6 @@ cmake --build build
 
 ## Use the editor
 
-- **Open Project** (Ctrl+O) opens a local folder. Expand directories and select a file to edit. **Save** (Ctrl+S) writes changes. C, C++, and Arduino sketches get basic syntax highlighting.
-- **USB Serial** lists USB serial devices and updates when boards are plugged in or removed. Select a port and baud rate and click **Connect**. The default is 115200 baud.
-- **Device Log** shows live serial output. Use **Auto-scroll** to follow new output or **Clear** to empty the log.
+- Use the left menu to **Open Project** (Ctrl+O), **Save** (Ctrl+S), and **Refresh Project Files**. Expand directories and select a file to edit. C, C++, and Arduino sketches get basic syntax highlighting.
+- The **USB Serial** footer lists USB serial devices and updates when boards are plugged in or removed. Select a port and baud rate, then use **Run** and **Stop** in the header to control serial monitoring. The default is 115200 baud.
+- **Device Log** shows live serial output. Use the **Auto-scroll** icon to follow new output or **Clear Device Log** to empty the log.
